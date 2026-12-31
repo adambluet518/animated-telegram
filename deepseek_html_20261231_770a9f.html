@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no">
+    <title>Magic Tiles · Rhythm Tap</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            background: #0b0c1e;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+            touch-action: pan-y; 
+        }
+        .game-wrapper {
+            width: 100%;
+            max-width: 500px;
+            margin: 0 auto;
+            padding: 8px;
+            display: flex;
+            justify-content: center;
+        }
+        canvas {
+            width: 100%;
+            height: auto;
+            aspect-ratio: 4 / 5;  /* portrait-friendly */
+            display: block;
+            border-radius: 28px;
+            box-shadow: 0 20px 30px rgba(0,0,0,0.7), inset 0 0 0 2px rgba(255,255,255,0.05);
+            background: #0a0b15;
+            touch-action: none;   /* prevent scrolling while tapping */
+            cursor: pointer;
+        }
+        .info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 10px;
+            padding: 0 8px;
+            color: #ddd6fe;
+            font-weight: 600;
+            text-shadow: 0 2px 5px #1e1b4b;
+            letter-spacing: 0.5px;
+            font-size: 1.2rem;
+        }
+        .score-badge {
+            background: #1e1b4b;
+            padding: 6px 18px;
+            border-radius: 50px;
+            border: 1px solid #a78bfa;
+            box-shadow: 0 0 12px #7c3aed;
+            backdrop-filter: blur(3px);
+        }
+        .restart-btn {
+            background: #2d1f4e;
+            border: 1.5px solid #b38bff;
+            color: #f0e9ff;
+            padding: 8px 20px;
+            border-radius: 40px;
+            font-weight: bold;
+            font-size: 0.95rem;
+            letter-spacing: 0.8px;
+            transition: all 0.15s ease;
+            box-shadow: 0 5px 0 #0f0b1a;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .restart-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 1px 0 #0f0b1a;
+            background: #3d2a66;
+        }
+        @media (max-width: 420px) {
+            .info { font-size: 1rem; }
+            .restart-btn { padding: 6px 16px; font-size: 0.85rem; }
+        }
+    </style>
+</head>
+<body>
+<div class="game-wrapper">
+    <div style="width:100%">
+        <canvas id="gameCanvas" width="400" height="500"></canvas>
+        <div class="info">
+            <span class="score-badge" id="scoreDisplay">0</span>
+            <button class="restart-btn" id="restartButton">⟳ RESTART</button>
+        </div>
+    </div>
+</div>
+<script>
+    (function() {
+        // ---------- canvas & context ----------
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreSpan = document.getElementById('scoreDisplay');
+
+        // ---------- FIXED DIMENSIONS (logical) ----------
+        const CW = 400;          // canvas width
+        const CH = 500;          // canvas height
+        canvas.width = CW;
+        canvas.height = CH;
+
+        // ---------- game constants ----------
+        const COL_COUNT = 4;                // four columns
+        const COL_WIDTH = CW / COL_COUNT;   // 100px each
+        const TILE_HEIGHT = 70;             // visual tile height (for drawing)
+        const HIT_ZONE_Y = CH - 90;         // y coordinate of hit zone (line)
+        const TILE_SPEED = 2.4;             // pixels per frame (base speed)
+        const SPAWN_INTERVAL_FRAMES = 28;   // frames between spawns
+        const MAX_MISSES = 3;               // game over after 3 misses
+
+        // ---------- game state ----------
+        let tiles = [];                     // { col, y, id, active }
+        let score = 0;
+        let misses = 0;
+        let gameActive = true;
+        let frameCounter = 0;
+        let nextTileId = 0;
+
+        // ---------- touch/click handling ----------
+        let tapColumn = -1;                 // store last tap column, processed in game loop
+        let tapProcessed = false;
+
+        // ---------- reset ----------
+        function resetGame() {
+            tiles = [];
+            score = 0;
+            misses = 0;
+            gameActive = true;
+            frameCounter = 0;
+            nextTileId = 0;
+            tapColumn = -1;
+            tapProcessed = false;
+            updateScoreDisplay();
+        }
+
+        // ---------- update score UI ----------
+        function updateScoreDisplay() {
+            scoreSpan.textContent = score;
+        }
+
+        // ---------- spawn a new tile ----------
+        function spawnTile() {
+            const col = Math.floor(Math.random() * COL_COUNT);
+            const newTile = {
+                col: col,
+                y: -TILE_HEIGHT,      // start just above canvas
+                id: nextTileId++,
+                active: true
+            };
+            tiles.push(newTile);
+        }
+
+        // ---------- game logic update (called each frame) ----------
+        function updateGame() {
+            if (!gameActive) return;
+
+            // 1. spawn tiles at regular intervals
+            if (frameCounter % SPAWN_INTERVAL_FRAMES === 0) {
+                spawnTile();
+            }
+
+            // 2. move tiles down
+            for (let i = tiles.length - 1; i >= 0; i--) {
+                const t = tiles[i];
+                if (!t.active) {
+                    tiles.splice(i, 1);
+                    continue;
+                }
+
+                t.y += TILE_SPEED;
+
+                // 3. check if tile passed the hit zone without being tapped
+                if (t.y > HIT_ZONE_Y + TILE_HEIGHT) {
+                    // tile missed (went below hit zone)
+                    if (t.active) {
+                        t.active = false;
+                        misses++;
+                        if (misses >= MAX_MISSES) {
+                            gameActive = false;
+                        }
+                    }
+                    tiles.splice(i, 1);  // remove missed tile
+                    continue;
+                }
+
+                // 4. remove tiles that are far off screen (safety)
+                if (t.y > CH + TILE_HEIGHT) {
+                    tiles.splice(i, 1);
+                }
+            }
+
+            // 5. process tap (if any) – we process only once per tap
+            if (tapColumn !== -1 && !tapProcessed && gameActive) {
+                // find the lowest (closest to hit zone) active tile in that column
+                let bestTile = null;
+                let bestY = -Infinity;
+                for (let t of tiles) {
+                    if (!t.active) continue;
+                    if (t.col === tapColumn && t.y > bestY) {
+                        // consider tiles that are near the hit zone (within reasonable range)
+                        // we accept if tile is above or at hit zone + some tolerance
+                        if (t.y <= HIT_ZONE_Y + TILE_HEIGHT * 0.9 && t.y >= HIT_ZONE_Y - TILE_HEIGHT * 1.2) {
+                            bestY = t.y;
+                            bestTile = t;
+                        } else if (t.y < HIT_ZONE_Y - TILE_HEIGHT * 1.2) {
+                            // too high up, ignore
+                            continue;
+                        } else if (t.y > HIT_ZONE_Y + TILE_HEIGHT * 0.9) {
+                            // already passed? ignore
+                            continue;
+                        }
+                    }
+                }
+
+                // if we found a tile that's hittable, remove it and increase score
+                if (bestTile) {
+                    bestTile.active = false;
+                    // remove from array
+                    const idx = tiles.indexOf(bestTile);
+                    if (idx !== -1) tiles.splice(idx, 1);
+                    score++;
+                    updateScoreDisplay();
+                } else {
+                    // tap on empty column → no penalty? In magic tiles missing a tap sometimes costs life, 
+                    // but we make it forgiving: only missing tiles (passing) counts. we do nothing.
+                }
+
+                tapProcessed = true;  // ensure we don't process same tap again
+                tapColumn = -1;       // reset
+            } else if (tapColumn === -1) {
+                tapProcessed = false; // ready for next tap
+            }
+
+            // if game became inactive (misses reached), stop spawning and moving? but we keep drawing
+        }
+
+        // ---------- drawing ----------
+        function draw() {
+            ctx.clearRect(0, 0, CW, CH);
+
+            // ---- background gradient ----
+            const grad = ctx.createLinearGradient(0, 0, 0, CH);
+            grad.addColorStop(0, '#0f0c1f');
+            grad.addColorStop(0.7, '#1a1035');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, CW, CH);
+
+            // ---- subtle grid lines (column separators) ----
+            ctx.strokeStyle = '#2e2352';
+            ctx.lineWidth = 1.5;
+            for (let i = 1; i < COL_COUNT; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * COL_WIDTH, 0);
+                ctx.lineTo(i * COL_WIDTH, CH);
+                ctx.strokeStyle = '#2e2352';
+                ctx.stroke();
+            }
+
+            // ---- draw hit zone (glowing bar) ----
+            ctx.shadowColor = '#a78bfa';
+            ctx.shadowBlur = 15;
+            ctx.beginPath();
+            ctx.moveTo(0, HIT_ZONE_Y);
+            ctx.lineTo(CW, HIT_ZONE_Y);
+            ctx.strokeStyle = '#b794f6';
+            ctx.lineWidth = 5;
+            ctx.stroke();
+            // extra glow line
+            ctx.beginPath();
+            ctx.moveTo(0, HIT_ZONE_Y - 2);
+            ctx.lineTo(CW, HIT_ZONE_Y - 2);
+            ctx.strokeStyle = '#e9d5ff';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = 'transparent';
+
+            // ---- draw tiles ----
+            for (let t of tiles) {
+                if (!t.active) continue;
+
+                const x = t.col * COL_WIDTH + 4;   // 4px padding inside column
+                const w = COL_WIDTH - 8;
+                const y = t.y;
+                const h = TILE_HEIGHT;
+
+                // tile gradient
+                const tileGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+                tileGrad.addColorStop(0, '#8b5cf6');
+                tileGrad.addColorStop(0.5, '#c084fc');
+                tileGrad.addColorStop(1, '#a855f7');
+                ctx.shadowColor = '#7e22ce';
+                ctx.shadowBlur = 18;
+                ctx.fillStyle = tileGrad;
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, 16);
+                ctx.fill();
+
+                // inner highlight
+                ctx.shadowBlur = 8;
+                ctx.fillStyle = '#e9d5ff';
+                ctx.globalAlpha = 0.3;
+                ctx.beginPath();
+                ctx.roundRect(x + 3, y + 3, w - 6, 6, 4);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+
+                // border glow
+                ctx.shadowBlur = 20;
+                ctx.strokeStyle = '#f0e9ff';
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, 16);
+                ctx.stroke();
+
+                // reset shadow
+                ctx.shadowBlur = 0;
+                ctx.shadowColor = 'transparent';
+            }
+
+            // ---- game over overlay ----
+            if (!gameActive) {
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.fillRect(0, 0, CW, CH);
+                ctx.font = 'bold 36px system-ui, sans-serif';
+                ctx.fillStyle = '#ffffff';
+                ctx.shadowColor = '#a855f7';
+                ctx.shadowBlur = 20;
+                ctx.textAlign = 'center';
+                ctx.fillText('GAME OVER', CW/2, CH/2 - 20);
+                ctx.font = 'bold 22px system-ui, sans-serif';
+                ctx.fillStyle = '#cbb2ff';
+                ctx.fillText('Tap Restart', CW/2, CH/2 + 40);
+                ctx.shadowBlur = 0;
+                ctx.textAlign = 'left';
+            }
+
+            // ---- misses indicator ----
+            if (gameActive) {
+                ctx.font = 'bold 16px monospace';
+                ctx.fillStyle = '#ffb3b3';
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = '#f43f5e';
+                ctx.fillText(`MISS: ${misses}/${MAX_MISSES}`, 12, 32);
+                ctx.shadowBlur = 0;
+            } else {
+                // show final score
+                ctx.font = 'bold 22px system-ui';
+                ctx.fillStyle = '#e0c3fc';
+                ctx.fillText(`SCORE ${score}`, CW/2, CH/2 + 100);
+            }
+        }
+
+        // helper for rounded rectangles
+        CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+            if (w < 2 * r) r = w / 2;
+            if (h < 2 * r) r = h / 2;
+            this.moveTo(x + r, y);
+            this.lineTo(x + w - r, y);
+            this.quadraticCurveTo(x + w, y, x + w, y + r);
+            this.lineTo(x + w, y + h - r);
+            this.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            this.lineTo(x + r, y + h);
+            this.quadraticCurveTo(x, y + h, x, y + h - r);
+            this.lineTo(x, y + r);
+            this.quadraticCurveTo(x, y, x + r, y);
+            return this;
+        };
+
+        // ---------- animation loop ----------
+        function gameLoop() {
+            updateGame();
+            draw();
+            frameCounter++;
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ---------- event listeners (touch + mouse) ----------
+        function handleTap(clientX, clientY) {
+            if (!gameActive) return;
+
+            const rect = canvas.getBoundingClientRect();
+            // map client coordinates to canvas logical coordinates
+            const scaleX = CW / rect.width;    // canvas logical width / displayed width
+            const scaleY = CH / rect.height;
+
+            const canvasX = (clientX - rect.left) * scaleX;
+            const canvasY = (clientY - rect.top) * scaleY;
+
+            // check if tap is within the canvas (already handled by event target)
+            if (canvasX < 0 || canvasX > CW || canvasY < 0 || canvasY > CH) return;
+
+            // determine column
+            const col = Math.floor(canvasX / COL_WIDTH);
+            if (col >= 0 && col < COL_COUNT) {
+                // store tap for next game loop update
+                tapColumn = col;
+                tapProcessed = false;
+            }
+        }
+
+        // touch events
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();  // prevent scrolling / zoom
+            if (e.touches.length > 0) {
+                const touch = e.touches[0];
+                handleTap(touch.clientX, touch.clientY);
+            }
+        }, { passive: false });
+
+        // mouse events (for desktop)
+        canvas.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            handleTap(e.clientX, e.clientY);
+        });
+
+        // also prevent context menu on long press
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        // restart button
+        document.getElementById('restartButton').addEventListener('click', (e) => {
+            e.preventDefault();
+            resetGame();
+        });
+
+        // also allow restart by tapping anywhere on canvas when game over? but we have a button.
+        // but also we can add a tap to restart if game over (optional)
+        canvas.addEventListener('touchstart', (e) => {
+            if (!gameActive) {
+                // if game over, a tap on canvas restarts (but also the button)
+                // we do this separately to avoid double restart
+                // but we also have button. we'll do a small delay? we keep button.
+            }
+        });
+
+        // initialize and start
+        resetGame();
+        gameLoop();
+
+        // make sure canvas is fully responsive on resize (drawing is fixed logical size, so no change needed)
+        // but we keep aspect ratio via CSS
+    })();
+</script>
+</body>
+</html>

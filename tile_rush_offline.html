@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#090d1b">
+<title>Tile Rush — Offline</title>
+<style>
+:root{color-scheme:dark;--bg:#090d1b;--panel:#111a2d;--line:#283653;--ink:#f3f7ff;--muted:#a8b5cc;--cyan:#56e0e8;--pink:#ff5d9e}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% -15%,#263a62 0%,#101a31 40%,var(--bg) 75%);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overscroll-behavior:none}
+body{display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom);touch-action:pan-x pan-y}
+.app{width:min(100%,620px);height:min(100%,920px);display:flex;flex-direction:column;gap:10px;min-height:0}
+header{display:flex;align-items:center;justify-content:space-between;padding:5px 4px}
+.brand{font-size:clamp(18px,4vw,25px);font-weight:900;letter-spacing:.08em}.brand span{color:var(--cyan)}
+.stats{display:flex;gap:8px}.stat{background:#111a2dcc;border:1px solid var(--line);border-radius:12px;padding:6px 11px;min-width:70px;text-align:center}.stat small{display:block;color:var(--muted);font-size:10px;letter-spacing:.12em}.stat b{font-size:19px;font-variant-numeric:tabular-nums}
+.board-wrap{position:relative;flex:1;min-height:0;border:1px solid #314363;border-radius:20px;overflow:hidden;background:linear-gradient(180deg,#121d34,#080d19 88%);box-shadow:0 18px 55px #0008,inset 0 0 35px #0005}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:22px;background:#071020b8;backdrop-filter:blur(7px);z-index:2}
+.overlay.hidden{display:none}.modal{width:min(100%,370px);text-align:center;background:linear-gradient(145deg,#182642,#0e1729);border:1px solid #3a5279;border-radius:22px;padding:25px 20px;box-shadow:0 20px 60px #0009}
+h1{margin:0 0 8px;font-size:clamp(27px,7vw,40px);line-height:1.05}.modal p{color:var(--muted);line-height:1.5;margin:10px 0 18px;font-size:14px}
+button{font:inherit;color:var(--ink);border:0;cursor:pointer;touch-action:manipulation}
+.primary{width:100%;padding:14px 18px;border-radius:13px;background:linear-gradient(100deg,#38cbd9,#6a8cff);color:#071323;font-weight:900;font-size:16px;box-shadow:0 5px 20px #38cbd944}
+.secondary{padding:10px 14px;border-radius:11px;background:#1b2943;border:1px solid #3a4e70;font-weight:700}
+.controls{display:flex;justify-content:center;gap:9px;align-items:center;flex-wrap:wrap}
+.hint{color:var(--muted);font-size:12px;text-align:center;padding:0 8px 3px}
+.lane-help{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.lane-help span{border:1px solid #2b3d5b;background:#101a2c;border-radius:9px;padding:8px 2px;color:#cbd8ed;font-size:12px}
+@media(max-height:620px){.app{gap:6px}.stat{padding:3px 8px}.modal{padding:16px}.modal p{margin:7px 0 12px}.hint{font-size:11px}}
+@media(orientation:landscape) and (max-height:520px){.app{width:min(100%,900px);height:100%;flex-direction:row;align-items:stretch;gap:10px}header{width:125px;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:10px}.stats{flex-direction:column}.board-wrap{min-width:0}.hint{display:none}}
+</style>
+</head>
+<body>
+<main class="app">
+<header>
+  <div class="brand">TILE<span>RUSH</span></div>
+  <div class="stats">
+    <div class="stat"><small>SCORE</small><b id="score">0</b></div>
+    <div class="stat"><small>BEST</small><b id="best">0</b></div>
+    <div class="stat"><small>COMBO</small><b id="combo">0</b></div>
+  </div>
+</header>
+<section class="board-wrap" id="boardWrap" aria-label="Four lane tile game">
+  <canvas id="game" aria-label="Tap the dark tiles as they reach the bottom"></canvas>
+  <div class="overlay" id="overlay">
+    <div class="modal">
+      <h1 id="modalTitle">Ready?</h1>
+      <p id="modalText">Tap every glowing tile before it reaches the bottom. Don't tap an empty lane, and don't let a tile pass!</p>
+      <div class="lane-help"><span>Lane 1</span><span>Lane 2</span><span>Lane 3</span><span>Lane 4</span></div>
+      <p>Touch, mouse, or keys <b>D F J K</b>.</p>
+      <button class="primary" id="startBtn">START PLAYING</button>
+    </div>
+  </div>
+</section>
+<div class="controls">
+  <button class="secondary" id="pauseBtn">Ⅱ Pause</button>
+  <button class="secondary" id="soundBtn">♫ Sound: On</button>
+  <button class="secondary" id="restartBtn">↻ Restart</button>
+</div>
+<div class="hint">Hit tiles as they cross the bright line • Keep your streak going!</div>
+</main>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const wrap=document.getElementById('boardWrap');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),comboEl=document.getElementById('combo');
+const overlay=document.getElementById('overlay'),titleEl=document.getElementById('modalTitle'),textEl=document.getElementById('modalText');
+const startBtn=document.getElementById('startBtn'),pauseBtn=document.getElementById('pauseBtn'),soundBtn=document.getElementById('soundBtn');
+let W=0,H=0,dpr=1,tiles=[],score=0,combo=0,best=0,playing=false,paused=false,over=false,sound=true;
+let last=0,spawnIn=0,raf=0,flash=0,hitLane=-1,audio=null;
+const lanes=4,keys=['d','f','j','k'];
+try{best=Number(localStorage.getItem('tilerush-best')||0)||0}catch(e){}
+bestEl.textContent=best;
+function resize(){
+ const r=wrap.getBoundingClientRect();dpr=Math.min(devicePixelRatio||1,2);
+ W=Math.max(1,r.width);H=Math.max(1,r.height);
+ canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ draw();
+}
+new ResizeObserver(resize).observe(wrap);
+function laneW(){return W/lanes}
+function speed(){return Math.min(H*.95, H*.48+score*.012)}
+function spawn(){
+ const lane=Math.floor(Math.random()*lanes),tw=laneW();
+ const height=Math.max(65,Math.min(112,H*.16));
+ tiles.push({lane,y:-height,h:height,hit:false});
+}
+function tone(freq=440){
+ if(!sound)return;
+ try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();
+ const o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.value=freq;
+ g.gain.setValueAtTime(.0001,audio.currentTime);g.gain.exponentialRampToValueAtTime(.09,audio.currentTime+.008);g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+.11);
+ o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+.12)}catch(e){}
+}
+function updateStats(){scoreEl.textContent=score;comboEl.textContent=combo;bestEl.textContent=best}
+function start(){
+ tiles=[];score=0;combo=0;spawnIn=250;last=0;playing=true;paused=false;over=false;
+ overlay.classList.add('hidden');pauseBtn.textContent='Ⅱ Pause';updateStats();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+}
+function end(){
+ playing=false;over=true;combo=0;updateStats();
+ titleEl.textContent='Run complete';textEl.textContent=`You scored ${score}. ${score>best?'New personal best!':'Try again and build a bigger streak.'}`;
+ startBtn.textContent='PLAY AGAIN';overlay.classList.remove('hidden');tone(170);
+}
+function togglePause(){
+ if(!playing&&!paused)return;
+ paused=!paused;pauseBtn.textContent=paused?'▶ Resume':'Ⅱ Pause';
+ if(!paused){last=0;raf=requestAnimationFrame(loop)}else cancelAnimationFrame(raf);
+}
+function tapLane(lane){
+ if(!playing||paused)return;
+ const target=H*.82;
+ const candidates=tiles.filter(t=>t.lane===lane&&!t.hit).sort((a,b)=>b.y-a.y);
+ const tile=candidates[0];
+ if(tile && tile.y+tile.h>target-90 && tile.y<target+45){
+  tile.hit=true;score+=10+Math.min(combo,20);combo++;hitLane=lane;flash=.12;tone(330+lane*100);
+  if(score>best){best=score;try{localStorage.setItem('tilerush-best',best)}catch(e){}}
+  updateStats();
+ }else{
+  combo=0;updateStats();tone(115);
+ }
+}
+function point(e){
+ const r=canvas.getBoundingClientRect(),x=e.clientX-r.left;
+ tapLane(Math.max(0,Math.min(3,Math.floor(x/(r.width/4)))));
+}
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();point(e)});
+window.addEventListener('keydown',e=>{
+ if(e.repeat)return;const k=e.key.toLowerCase(),i=keys.indexOf(k);
+ if(i>=0){e.preventDefault();tapLane(i)}
+ if(k===' '){e.preventDefault();togglePause()}
+ if(k==='enter'&&!playing)start();
+});
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ const lw=laneW(),line=H*.82;
+ // subtle lane panels and separators
+ for(let i=0;i<4;i++){
+  ctx.fillStyle=i%2?'rgba(50,75,112,.08)':'rgba(90,120,165,.06)';
+  ctx.fillRect(i*lw,0,lw,H);
+  if(i>0){ctx.strokeStyle='rgba(140,170,215,.18)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(i*lw,0);ctx.lineTo(i*lw,H);ctx.stroke()}
+ }
+ // hit line
+ const grad=ctx.createLinearGradient(0,line-3,0,line+4);grad.addColorStop(0,'rgba(86,224,232,0)');grad.addColorStop(.5,'rgba(86,224,232,.85)');grad.addColorStop(1,'rgba(86,224,232,0)');
+ ctx.fillStyle=grad;ctx.fillRect(0,line-4,W,8);
+ ctx.fillStyle='rgba(86,224,232,.55)';ctx.fillRect(0,line,W,1);
+ for(const t of tiles){
+  if(t.hit)continue;
+  const x=t.lane*lw+5,y=t.y,w=lw-10,h=t.h;
+  const g=ctx.createLinearGradient(x,y,x+w,y+h);g.addColorStop(0,'#263b60');g.addColorStop(.45,'#152742');g.addColorStop(1,'#0d182b');
+  ctx.shadowColor='#56e0e8';ctx.shadowBlur=12;ctx.fillStyle=g;roundRect(x,y,w,h,Math.min(11,w*.12));ctx.fill();
+  ctx.shadowBlur=0;ctx.strokeStyle='rgba(130,220,255,.75)';ctx.lineWidth=1.4;ctx.stroke();
+  ctx.fillStyle='rgba(112,220,255,.13)';roundRect(x+5,y+5,w-10,5,3);ctx.fill();
+ }
+ ctx.fillStyle='rgba(210,230,255,.42)';ctx.font='11px system-ui';ctx.textAlign='center';
+ for(let i=0;i<4;i++)ctx.fillText(keys[i].toUpperCase(),(i+.5)*lw,H-12);
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function loop(now){
+ if(!playing||paused)return;
+ const dt=Math.min(40,now-(last||now));last=now;
+ spawnIn-=dt;
+ if(spawnIn<=0){spawn();spawnIn=Math.max(260,720-score*.55)+Math.random()*180}
+ for(const t of tiles)t.y+=speed()*dt/1000;
+ tiles=tiles.filter(t=>!t.hit);
+ if(tiles.some(t=>t.y>H*.94)){end();draw();return}
+ if(flash>0)flash-=dt/1000;
+ draw();raf=requestAnimationFrame(loop);
+}
+startBtn.addEventListener('click',start);
+pauseBtn.addEventListener('click',togglePause);
+soundBtn.addEventListener('click',()=>{sound=!sound;soundBtn.textContent=sound?'♫ Sound: On':'♫ Sound: Off';if(sound)tone(520)});
+document.getElementById('restartBtn').addEventListener('click',()=>{titleEl.textContent='Ready?';textEl.textContent='Tap every glowing tile before it reaches the bottom. Don’t tap an empty lane, and don’t let a tile pass!';startBtn.textContent='START PLAYING';overlay.classList.remove('hidden');playing=false;paused=false;cancelAnimationFrame(raf)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing&&!paused)togglePause()});
+resize();
+})();
+</script>
+</body>
+</html>

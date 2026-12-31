@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Magic Tiles Offline</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+    user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0a0a12;
+    font-family: system-ui, -apple-system, sans-serif;
+    color: white;
+  }
+
+  #game {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    background: linear-gradient(180deg, #1a1030 0%, #0d0a18 100%);
+    overflow: hidden;
+  }
+
+  /* Lanes */
+  .lanes {
+    position: absolute;
+    inset: 0;
+    display: flex;
+  }
+  .lane {
+    flex: 1;
+    border-right: 1px solid rgba(255,255,255,0.08);
+    position: relative;
+  }
+  .lane:last-child { border-right: none; }
+
+  /* Hit line */
+  #hit-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: linear-gradient(90deg, #00f5ff, #ff00aa, #00f5ff);
+    box-shadow: 0 0 12px #00f5ff, 0 0 24px #ff00aa;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  /* Tiles */
+  .tile {
+    position: absolute;
+    border-radius: 6px;
+    z-index: 5;
+    transition: opacity 0.12s;
+  }
+  .tile.black {
+    background: linear-gradient(180deg, #2a2a3a, #111);
+    border: 1px solid #444;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+  }
+  .tile.black.hit {
+    background: linear-gradient(180deg, #00f5ff, #0088aa);
+    border-color: #00f5ff;
+    box-shadow: 0 0 20px #00f5ff;
+  }
+  .tile.white {
+    background: linear-gradient(180deg, #f0f0f0, #ccc);
+    border: 1px solid #fff;
+  }
+  .tile.miss {
+    background: #ff2255 !important;
+    opacity: 0.7;
+  }
+
+  /* UI Overlay */
+  #ui {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 12px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    z-index: 20;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(0,0,0,0.6), transparent);
+  }
+
+  #score {
+    font-size: 28px;
+    font-weight: 700;
+    text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+  }
+  #combo {
+    font-size: 18px;
+    color: #00f5ff;
+    text-shadow: 0 0 8px #00f5ff;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  #combo.show { opacity: 1; }
+
+  /* Start / Game Over screens */
+  .screen {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10,10,20,0.92);
+    z-index: 30;
+    text-align: center;
+    padding: 24px;
+  }
+  .screen h1 {
+    font-size: 36px;
+    margin-bottom: 8px;
+    background: linear-gradient(90deg, #00f5ff, #ff00aa);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .screen p {
+    color: #aaa;
+    margin-bottom: 24px;
+    line-height: 1.4;
+  }
+  .btn {
+    background: linear-gradient(135deg, #00f5ff, #0088ff);
+    color: #000;
+    border: none;
+    padding: 14px 36px;
+    font-size: 18px;
+    font-weight: 700;
+    border-radius: 30px;
+    cursor: pointer;
+    box-shadow: 0 4px 20px rgba(0,245,255,0.4);
+    pointer-events: auto;
+  }
+  .btn:active { transform: scale(0.96); }
+
+  #final-score {
+    font-size: 48px;
+    font-weight: 800;
+    margin: 12px 0 24px;
+    color: #00f5ff;
+  }
+
+  /* Touch feedback circles */
+  .ripple {
+    position: absolute;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(0,245,255,0.6), transparent 70%);
+    pointer-events: none;
+    transform: translate(-50%, -50%) scale(0);
+    animation: ripple 0.4s ease-out forwards;
+    z-index: 15;
+  }
+  @keyframes ripple {
+    to { transform: translate(-50%, -50%) scale(2); opacity: 0; }
+  }
+
+  /* Perfect/Good flash */
+  .judge {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 22px;
+    font-weight: 800;
+    pointer-events: none;
+    z-index: 25;
+    text-shadow: 0 0 10px currentColor;
+    animation: judgePop 0.6s ease-out forwards;
+  }
+  @keyframes judgePop {
+    0% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+    100% { opacity: 0; transform: translateX(-50%) translateY(-40px) scale(1.2); }
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <div class="lanes" id="lanes">
+    <div class="lane" data-lane="0"></div>
+    <div class="lane" data-lane="1"></div>
+    <div class="lane" data-lane="2"></div>
+    <div class="lane" data-lane="3"></div>
+  </div>
+  <div id="hit-line"></div>
+
+  <div id="ui">
+    <div id="score">0</div>
+    <div id="combo">COMBO x0</div>
+  </div>
+
+  <div class="screen" id="start-screen">
+    <h1>Magic Tiles</h1>
+    <p>Tap the black tiles as they reach the glowing line.<br>Avoid the white ones!<br><br>Works offline • Touch & Mouse</p>
+    <button class="btn" id="start-btn">PLAY</button>
+  </div>
+
+  <div class="screen" id="over-screen" style="display:none">
+    <h1>Game Over</h1>
+    <div id="final-score">0</div>
+    <p id="over-msg">Nice try!</p>
+    <button class="btn" id="retry-btn">PLAY AGAIN</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ============ CONFIG ============
+  const LANES = 4;
+  const TILE_HEIGHT = 110;
+  const HIT_ZONE = 0.82;          // fraction of screen height
+  const HIT_TOLERANCE = 70;       // pixels of forgiveness
+  const BASE_SPEED = 280;         // px per second
+  const SPEED_INCREASE = 18;      // per 10 tiles
+  const SPAWN_INTERVAL = 0.42;    // seconds between tiles (decreases)
+
+  // ============ STATE ============
+  let canvasH = 0, canvasW = 0, laneW = 0;
+  let tiles = [];
+  let score = 0;
+  let combo = 0;
+  let maxCombo = 0;
+  let gameRunning = false;
+  let lastTime = 0;
+  let spawnTimer = 0;
+  let speed = BASE_SPEED;
+  let spawnRate = SPAWN_INTERVAL;
+  let tileCount = 0;
+  let lives = 3;
+
+  // Audio
+  let audioCtx = null;
+  const notes = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25]; // C major
+  let noteIndex = 0;
+
+  // DOM
+  const gameEl = document.getElementById('game');
+  const lanesEl = document.getElementById('lanes');
+  const hitLine = document.getElementById('hit-line');
+  const scoreEl = document.getElementById('score');
+  const comboEl = document.getElementById('combo');
+  const startScreen = document.getElementById('start-screen');
+  const overScreen = document.getElementById('over-screen');
+  const finalScoreEl = document.getElementById('final-score');
+  const overMsg = document.getElementById('over-msg');
+
+  // ============ AUDIO ============
+  function initAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playTone(freq, duration = 0.12, type = 'triangle', vol = 0.25) {
+    if (!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  }
+
+  function playHit() {
+    playTone(notes[noteIndex % notes.length], 0.1, 'triangle', 0.3);
+    noteIndex++;
+  }
+
+  function playMiss() {
+    playTone(120, 0.25, 'sawtooth', 0.2);
+  }
+
+  function playPerfect() {
+    playTone(880, 0.08, 'sine', 0.15);
+  }
+
+  // ============ LAYOUT ============
+  function resize() {
+    canvasH = gameEl.clientHeight;
+    canvasW = gameEl.clientWidth;
+    laneW = canvasW / LANES;
+    hitLine.style.top = (canvasH * HIT_ZONE) + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ============ TILES ============
+  function spawnTile() {
+    // Mostly black tiles, occasional white (bad)
+    const isWhite = Math.random() < 0.12;
+    const lane = Math.floor(Math.random() * LANES);
+
+    // Avoid too many in same lane in a row
+    if (tiles.length > 0) {
+      const last = tiles[tiles.length - 1];
+      if (last.lane === lane && Math.random() < 0.55) {
+        return spawnTile(); // try different lane
+      }
+    }
+
+    const tile = {
+      id: Date.now() + Math.random(),
+      lane,
+      y: -TILE_HEIGHT,
+      isWhite,
+      hit: false,
+      missed: false,
+      el: null
+    };
+
+    const el = document.createElement('div');
+    el.className = 'tile ' + (isWhite ? 'white' : 'black');
+    el.style.width = (laneW - 8) + 'px';
+    el.style.height = TILE_HEIGHT + 'px';
+    el.style.left = (lane * laneW + 4) + 'px';
+    el.style.top = tile.y + 'px';
+    lanesEl.appendChild(el);
+    tile.el = el;
+
+    tiles.push(tile);
+    tileCount++;
+
+    // Speed up gradually
+    if (tileCount % 8 === 0) {
+      speed += SPEED_INCREASE;
+      spawnRate = Math.max(0.22, spawnRate - 0.015);
+    }
+  }
+
+  // ============ INPUT ============
+  function getLaneFromX(x) {
+    const rect = gameEl.getBoundingClientRect();
+    const localX = x - rect.left;
+    return Math.min(LANES - 1, Math.max(0, Math.floor(localX / laneW)));
+  }
+
+  function handleTap(x, y) {
+    if (!gameRunning) return;
+
+    const lane = getLaneFromX(x);
+    const hitY = canvasH * HIT_ZONE;
+
+    // Find the closest hittable tile in this lane
+    let best = null;
+    let bestDist = Infinity;
+
+    for (const t of tiles) {
+      if (t.lane !== lane || t.hit || t.missed || t.isWhite) continue;
+      const tileCenter = t.y + TILE_HEIGHT / 2;
+      const dist = Math.abs(tileCenter - hitY);
+      if (dist < HIT_TOLERANCE && dist < bestDist) {
+        bestDist = dist;
+        best = t;
+      }
+    }
+
+    // Show ripple
+    const ripple = document.createElement('div');
+    ripple.className = 'ripple';
+    ripple.style.left = x - gameEl.getBoundingClientRect().left + 'px';
+    ripple.style.top = y - gameEl.getBoundingClientRect().top + 'px';
+    gameEl.appendChild(ripple);
+    setTimeout(() => ripple.remove(), 400);
+
+    if (best) {
+      best.hit = true;
+      best.el.classList.add('hit');
+      setTimeout(() => {
+        if (best.el) best.el.remove();
+      }, 120);
+
+      // Scoring
+      let points = 100;
+      let judgeText = 'GOOD';
+      let judgeColor = '#00f5ff';
+
+      if (bestDist < 28) {
+        points = 300;
+        judgeText = 'PERFECT';
+        judgeColor = '#ff00aa';
+        playPerfect();
+      }
+      playHit();
+
+      score += points + Math.floor(combo * 5);
+      combo++;
+      maxCombo = Math.max(maxCombo, combo);
+
+      showJudge(judgeText, judgeColor);
+      updateUI();
+    } else {
+      // Check if tapped a white tile
+      for (const t of tiles) {
+        if (t.lane === lane && t.isWhite && !t.hit && !t.missed) {
+          const tileCenter = t.y + TILE_HEIGHT / 2;
+          if (Math.abs(tileCenter - hitY) < HIT_TOLERANCE + 20) {
+            miss(t);
+            return;
+          }
+        }
+      }
+      // Empty tap near hit line → small penalty
+      if (Math.abs(y - gameEl.getBoundingClientRect().top - hitY) < 80) {
+        combo = 0;
+        updateUI();
+      }
+    }
+  }
+
+  function miss(tile) {
+    if (tile) {
+      tile.missed = true;
+      tile.el.classList.add('miss');
+      setTimeout(() => {
+        if (tile.el) tile.el.remove();
+      }, 200);
+    }
+    playMiss();
+    combo = 0;
+    lives--;
+    updateUI();
+
+    if (lives <= 0) {
+      endGame();
+    }
+  }
+
+  function showJudge(text, color) {
+    const el = document.createElement('div');
+    el.className = 'judge';
+    el.textContent = text;
+    el.style.color = color;
+    el.style.top = (canvasH * HIT_ZONE - 50) + 'px';
+    gameEl.appendChild(el);
+    setTimeout(() => el.remove(), 600);
+  }
+
+  // Mouse + Touch
+  gameEl.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    handleTap(e.clientX, e.clientY);
+  });
+
+  // Keyboard (1-4 or A S D F)
+  window.addEventListener('keydown', e => {
+    if (!gameRunning) return;
+    const map = { '1':0, '2':1, '3':2, '4':3, 'a':0, 's':1, 'd':2, 'f':3 };
+    if (map[e.key] !== undefined) {
+      const x = (map[e.key] + 0.5) * laneW + gameEl.getBoundingClientRect().left;
+      const y = gameEl.getBoundingClientRect().top + canvasH * HIT_ZONE;
+      handleTap(x, y);
+    }
+  });
+
+  // ============ GAME LOOP ============
+  function update(dt) {
+    if (!gameRunning) return;
+
+    // Spawn
+    spawnTimer += dt;
+    if (spawnTimer >= spawnRate) {
+      spawnTimer = 0;
+      spawnTile();
+    }
+
+    // Move tiles
+    const hitY = canvasH * HIT_ZONE;
+    for (let i = tiles.length - 1; i >= 0; i--) {
+      const t = tiles[i];
+      if (t.hit || t.missed) {
+        tiles.splice(i, 1);
+        continue;
+      }
+
+      t.y += speed * dt;
+      t.el.style.top = t.y + 'px';
+
+      // Missed black tile (went past hit zone)
+      if (!t.isWhite && t.y > hitY + HIT_TOLERANCE) {
+        miss(t);
+        tiles.splice(i, 1);
+      }
+      // Remove white tiles that went off screen
+      else if (t.y > canvasH + 20) {
+        t.el.remove();
+        tiles.splice(i, 1);
+      }
+    }
+  }
+
+  function loop(ts) {
+    if (!lastTime) lastTime = ts;
+    const dt = Math.min((ts - lastTime) / 1000, 0.05);
+    lastTime = ts;
+
+    update(dt);
+    requestAnimationFrame(loop);
+  }
+
+  // ============ UI / FLOW ============
+  function updateUI() {
+    scoreEl.textContent = score;
+    comboEl.textContent = 'COMBO x' + combo;
+    comboEl.classList.toggle('show', combo >= 3);
+  }
+
+  function startGame() {
+    initAudio();
+    // Clear
+    tiles.forEach(t => t.el && t.el.remove());
+    tiles = [];
+    score = 0;
+    combo = 0;
+    maxCombo = 0;
+    speed = BASE_SPEED;
+    spawnRate = SPAWN_INTERVAL;
+    tileCount = 0;
+    lives = 3;
+    spawnTimer = 0;
+    noteIndex = 0;
+    lastTime = 0;
+
+    startScreen.style.display = 'none';
+    overScreen.style.display = 'none';
+    updateUI();
+    gameRunning = true;
+  }
+
+  function endGame() {
+    gameRunning = false;
+    finalScoreEl.textContent = score;
+    overMsg.textContent = maxCombo >= 20 ? 'Amazing combo!' :
+                          maxCombo >= 10 ? 'Great job!' : 'Keep practicing!';
+    overScreen.style.display = 'flex';
+  }
+
+  document.getElementById('start-btn').addEventListener('click', startGame);
+  document.getElementById('retry-btn').addEventListener('click', startGame);
+
+  // Kick off render loop
+  requestAnimationFrame(loop);
+  resize();
+})();
+</script>
+</body>
+</html>
